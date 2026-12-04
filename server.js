@@ -8,7 +8,10 @@ const PORT = process.env.PORT || 3000;
 app.use(express.json({ limit: "20kb" }));
 app.use(express.static("public"));
 
-// Alle vijf modellen zijn gratis OpenRouter-modellen.
+const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+
+// Vijf modellen die momenteel als gratis worden aangeboden.
+// Alle model-ID's eindigen op :free.
 const providers = [
   {
     name: "Nemotron 3 Ultra",
@@ -23,12 +26,12 @@ const providers = [
     model: "nvidia/nemotron-3.5-super-vl:free"
   },
   {
-    name: "Ling 3.2 Flash",
-    model: "inclusionai/ling-3.2-flash:free"
-  },
-  {
     name: "Particle 1",
     model: "particle-ai/particle-1:free"
+  },
+  {
+    name: "Liquid LFM3",
+    model: "liquid/lfm-3-1.7b:free"
   }
 ];
 
@@ -38,55 +41,50 @@ async function askAI(provider, question) {
   if (!apiKey) {
     return {
       name: provider.name,
-      answer: "OpenRouter API-sleutel ontbreekt.",
+      answer: "OpenRouter API-sleutel ontbreekt op Render.",
       error: true
     };
   }
 
   try {
-    const response = await fetch(
-      "https://openrouter.ai/api/v1/chat/completions",
-      {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-          "HTTP-Referer": "https://ai-battle-live.onrender.com",
-          "X-Title": "AI Battle Live"
-        },
-        body: JSON.stringify({
-          model: provider.model,
-          messages: [
-            {
-              role: "user",
-              content: question
-            }
-          ],
-          max_tokens: 1200
-        }),
-        signal: AbortSignal.timeout(60000)
-      }
-    );
+    const response = await fetch(OPENROUTER_URL, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://ai-battle-live.onrender.com",
+        "X-Title": "AI Battle Live"
+      },
+      body: JSON.stringify({
+        model: provider.model,
+        messages: [
+          {
+            role: "user",
+            content: question
+          }
+        ],
+        max_tokens: 1200
+      }),
+      signal: AbortSignal.timeout(60000)
+    });
 
     const data = await response.json();
 
     if (!response.ok) {
       throw new Error(
-        data.error?.message || `API-fout ${response.status}`
+        data.error?.message || `OpenRouter-fout: ${response.status}`
       );
     }
 
     const answer = data.choices?.[0]?.message?.content;
 
     if (!answer) {
-      throw new Error("Geen antwoord ontvangen.");
+      throw new Error("Geen antwoord ontvangen van het model.");
     }
 
     return {
       name: provider.name,
-      answer: typeof answer === "string"
-        ? answer
-        : answer.map(part => part.text || "").join(""),
+      answer: answer,
       error: false
     };
 
@@ -101,6 +99,7 @@ async function askAI(provider, question) {
   }
 }
 
+// Controleren of de server online is
 app.get("/api/health", (req, res) => {
   res.json({
     status: "online",
@@ -109,30 +108,29 @@ app.get("/api/health", (req, res) => {
   });
 });
 
+// Vijf AI-antwoorden ophalen
 app.post("/api/battle", async (req, res) => {
   const question = req.body?.question;
 
-  if (typeof question !== "string" || !question.trim()) {
+  if (!question || typeof question !== "string" || !question.trim()) {
     return res.status(400).json({
-      error: "Typ eerst een vraag."
+      error: "Vul eerst een vraag in."
     });
   }
 
-  if (question.length > 4000) {
+  if (question.length > 5000) {
     return res.status(400).json({
-      error: "Je vraag mag maximaal 4000 tekens bevatten."
+      error: "Je vraag is te lang. Gebruik maximaal 5000 tekens."
     });
   }
 
   const results = await Promise.all(
-    providers.map(provider =>
-      askAI(provider, question.trim())
-    )
+    providers.map(provider => askAI(provider, question.trim()))
   );
 
   res.json({ results });
 });
 
 app.listen(PORT, () => {
-  console.log(`AI Battle draait op poort ${PORT}`);
+  console.log(`AI Battle Live draait op poort ${PORT}`);
 });
